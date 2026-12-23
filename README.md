@@ -1,75 +1,107 @@
-# SnapGene 蛋白质双序列比对
+# SnapGene 蛋白质双序列比对 · Protein Alignment Studio
 
-给 Codex 两份蛋白质 FASTA，获得一份中文彩色比对报告和可以继续分析的序列文件。适合比较两条蛋白的全长相似性，或检查参考蛋白上的已知残基在另一条序列中对应哪一位。
+本地运行的蛋白质双序列全局比对与分析工具，提供**现代化 Web 图形界面（Protein Alignment Studio）**与命令行脚本。支持 Needleman-Wunsch 全局比对（BLOSUM62）、交互式彩色比对视图、参考位点映射、随机打乱置换检验分布图，以及中文彩色 `report.pdf`、Clustal `.aln`、`results.json` 与 `.zip` 一键打包导出。
 
-这是独立开发的 Codex Skill。仓库只提供代码和虚构示例，不包含 SnapGene、MUSCLE、字体、授权密钥或研究数据。
+所有计算均在**本地完成**，序列数据不会上传至任何远端服务器。仓库只包含代码与虚构示例，不包含 SnapGene、MUSCLE、字体、授权密钥或研究数据。
 
-## 1. 安装与试用
+---
 
-下载仓库 ZIP 并解压，把含 `SKILL.md` 的文件夹命名为 `snapgene-protein-alignment`，放入个人技能目录 `~/.codex/skills/`。如果设置了 `CODEX_HOME`，使用其中的 `skills` 目录。重新打开 Codex 会话。也可直接进入解压后的目录运行脚本。
+## 1. 快速启动 Web 界面
 
-推荐使用 Python 3.12。在技能目录中执行以下命令，确保后续使用同一个 Python 环境。
+推荐使用 **Python 3.12**。
+
+### 方式一：使用 `venv` + `pip`
 
 ```bash
-python -m pip install -r requirements.txt
-python -m unittest -v
-python align.py demo-a.fasta demo-b.fasta --out demo-result --sites 8 16 28 --shuffle 99
+python3.12 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements-web.txt
+python web_app.py
 ```
 
-打开 `demo-result/report.pdf`。示例全局比对有 1 个空位列。重复运行时请给 `--out` 换一个尚不存在的目录。示例使用 Biopython，不需要安装 SnapGene。
+### 方式二：使用 `uv`（更快）
 
-在 Codex 对话中可以直接这样写。
-
-> 使用 $snapgene-protein-alignment 比较我附上的两个 FASTA，第一条为参考。用 SnapGene 全局比对和 MUSCLE 交叉核验，标出参考序列第 8、16、28 位。导出中文 PDF、ALN 和原生文件，分析亲缘关系并说明证据局限。
-
-请将编号换成你的实际位点。没有要标出的残基时可以省略。文件可用 `.txt`、`.fa` 或 `.fasta`，每份一条带有 `>` 标题的 UTF-8 蛋白质序列。脚本接受 20 种标准氨基酸，拒绝空序列、已有空位、未知符号、终止符以及仅含 A/C/G/T 的疑似 DNA。不会自动截短或替换输入。
-
-## 2. 用 SnapGene 完成双序列比对
-
-下列步骤在 Windows 的 SnapGene 6.0.2 中验证过。不同版本菜单可能略有变化。需要桌面软件和可用许可。Codex 有电脑操作能力时可协助操作，也可自行导出后把结果交给脚本。
-
-1. 在 **工具 → 比对序列 → 比对两个蛋白质序列**（Align Two Protein Sequences）中，依次选择参考 A 和待比较 B。确认长度与标题。该版本的多序列窗口至少需要三条序列。
-2. 只勾选 **Global alignment (Needleman-Wunsch)**。打开设置，选 BLOSUM62，空位开启罚分 10，延伸罚分 1。点击比对。
-3. 记录右侧的比对长度、相同位点、相似位点和空位。用 **文件 → 另存为** 保存为 `pair.praln`，放在输出目录之外。
-4. 在 SnapGene 安装目录中查找 `Tools/muscle/muscle.exe`，确认是 MUSCLE 3.x。脚本用它单独比对同一对序列。下方 Windows 路径仅作示例，请根据安装位置更换。
-
-```powershell
-python align.py A.txt B.txt --praln pair.praln --muscle "D:\SnapGene\Tools\muscle\muscle.exe" --sites 8 16 28 --shuffle 999 --seed 103 --font "C:\Windows\Fonts\msyh.ttc" --out first-pass
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements-web.txt
+.venv/bin/python web_app.py
 ```
 
-检查 `first-pass/results.json` 并结合蛋白注释判断。生成正式 PDF 时沿用同一组参数，把目录改成 `--out final-report`，再加上 `--note "这里填写经核对的亲缘性分析和位点解释"`。解读限 260 字、最多 3 行。Codex 使用 Skill 时会根据实际结果撰写。单独运行脚本不会自动查库或判定同源关系。
+启动后会自动打开浏览器访问 `http://127.0.0.1:8000`。常用启动参数：
 
-### 可选运行方式
+```bash
+python web_app.py --port 8080          # 指定端口
+python web_app.py --host 0.0.0.0       # 允许局域网内访问
+python web_app.py --no-browser         # 启动时不自动弹出浏览器
+```
 
-| 手头的材料 | 选择 |
-| --- | --- |
-| 只有 FASTA | 省略 `--praln` 和 `--muscle`，用 Biopython 独立进行全局比对 |
-| 还有 MUSCLE 3.x | 添加 `--muscle` 和程序路径，同时得到两套结果 |
-| 原生格式不兼容 | 将同参数全局比对导出为含空位的双记录 FASTA，按 A、B 顺序传入 `--aligned pair.fasta`，替代 `--praln` |
-| 不做随机对照 | 使用 `--shuffle 0` |
-| 中文无法显示 | 用 `--font` 指定可嵌入、含中文字形的 TrueType 字体。缺省 STSong-Light 依赖阅读器的中文支持 |
+---
 
-## 3. 查看结果
+## 2. Web 界面使用指引
+
+### 第一步：输入两条蛋白质序列
+- **参考序列 A（Reference）**与**待比较序列 B（Target）**均支持：
+  - 直接拖拽或点击「选择文件」导入 `.fasta` / `.fa` / `.faa` / `.txt`；
+  - 直接在文本框中粘贴 FASTA 或纯氨基酸序列（无 `>` 标题时会自动补全）；
+  - 点击右上角 **「载入示例序列」** 可一键载入内置示例（`demo-a.fasta`、`demo-b.fasta` 与示例位点）立即体验；
+  - 点击 **「交换 A / B」** 可快速对调参考与目标序列。
+- 界面会实时校验序列格式并显示序列名与长度：接受 **20 种标准氨基酸**（无空位），自动拦截空序列、未知符号、终止符及仅含 `A/C/G/T` 的疑似 DNA 序列。
+
+### 第二步：设置核心参数
+- **标记参考位点**：输入参考序列 A 上要重点关注的残基编号（从 1 开始，逗号或空格分隔，例如 `8, 16, 28`），可留空。
+- **随机打乱对照次数**：使用 NumPy PCG64 固定 A、随机打乱 B 后重复全局比对（提供 `关闭 / 99 / 199 / 999` 快捷档位，也可自定义 `0 ~ 10000`）。
+- **随机种子**：默认 `103`，保证置换检验结果可复现。
+
+### 第三步：可选高级选项（折叠面板）
+按需展开 **「高级选项」**，支持以下扩展功能：
+- **PDF 报告结果解读**：填写简短的中文亲缘性或位点说明（最多 260 字 / 3 行，带实时计数），将自动排版写入 `report.pdf` 首页。
+- **导入 SnapGene `.praln`**：上传 SnapGene 6.0.2 导出的单对全局比对原生文件（BLOSUM62、空位开启 10、延伸 1）。
+- **导入已比对 FASTA**：当原生 `.praln` 格式不兼容、序列短于 40 aa 或两条序列完全相同时，可上传同参数含空位双序列 FASTA 替代 `.praln`。
+- **本地 MUSCLE 3.x 交叉核验**：填入本机受信任的 MUSCLE 3.x 可执行文件路径（如 SnapGene 安装目录下的 `Tools/muscle/muscle.exe`），同时生成两套比对并展示对比表。
+- **PDF 中文字体**：默认自动探测本机中文字体（macOS / Windows / Linux 常见系统字体），也可手动指定 `.ttf` / `.ttc` 路径；未找到时回退为内置 `STSong-Light`。
+
+### 第四步：查看结果与导出报告
+点击 **「开始全局比对」** 后，页面下方将呈现完整分析面板：
+1. **指标概览卡片**：展示全长一致性（Identity）、相似性（Similarity）、不含空位一致性、空位比例、A/B 覆盖率、最长连续相同区段及随机对照经验 P 值。
+2. **交互式序列比对视图**：
+   - 配色与导出 PDF 保持一致：黄色为完全相同，浅青为 BLOSUM62 正分相似替换，灰色为空位，蓝色底线与标签标记所选参考位点；
+   - 支持切换每行 **40 / 60 / 80 列**；
+   - 支持输入**基序（如 `WQK`）或列号**快速搜索跳转；
+   - 悬停或点击任意残基，顶部状态栏实时显示该列编号、A/B 原序列残基编号与 BLOSUM62 得分。
+3. **参考位点映射表**：列出所有标记位点对应的比对列、目标 B 残基及保守状态，**点击任意行可直接在上方比对视图中高亮定位**。
+4. **随机打乱对照分布图**：以直方图展示随机对照得分分布、均值 ± 标准差与观测全局得分参考线。
+5. **一键预览与下载**：顶部工具栏支持新标签页**在线预览 `report.pdf`**，以及单独下载 `report.pdf`、`global.aln`、`muscle.aln`、`results.json` 或一键**打包下载全部文件（`.zip`）**。
+
+---
+
+## 3. 输出文件与指标说明
 
 | 文件 | 用途 |
 | --- | --- |
-| `report.pdf` | 首页汇总，后续每页最多 420 列。黄色为相同，浅青为正分替换，灰色为空位，蓝线为所选参考位点 |
+| `report.pdf` | 中文彩色比对报告：首页汇总，后续每页最多 420 列（黄=相同，浅青=正分替换，灰=空位，蓝线=参考位点） |
 | `global.aln` | Clustal 格式的全局比对，A 和 B 对应输入顺序 |
-| `muscle.aln` | 指定 MUSCLE 时生成的 Clustal 比对 |
-| `global.praln` | 仅在导入受支持的原生比对时复制，可用 SnapGene 打开 |
-| `results.json` | 输入名称、各方法计数、覆盖率、最长连续相同区段、残基映射和随机检验 |
+| `muscle.aln` | 启用本地 MUSCLE 3.x 时生成的 Clustal 比对 |
+| `global.praln` | 仅在导入受支持的 SnapGene 原生文件时保留副本 |
+| `results.json` | 输入名称、各方法统计、覆盖率、最长连续匹配、位点映射与随机检验详情 |
 
-**怎样读百分比？** 一致性是完全相同的列数除以全部列数。相似性是 BLOSUM62 得分大于零的列数除以全部列数，包含相同残基。空位比例也用全部列作分母。JSON 中比例为 0 到 1 的小数。`ungapped_identity` 只计算双方都有残基的列。`coverage` 分别用这类列数除以 A、B 的原始长度。
+- **一致性与相似性分母**：均以全部比对列为分母；相似性统计 BLOSUM62 得分 `> 0` 的列（包含完全相同的残基）。`ungapped_identity` 只统计双方都有残基的列，`coverage` 为该列数分别除以 A、B 原始长度。
+- **位点编号**：参考位点基于输入 A 的原始序列从 1 开始编号；若对应目标 B 为空位则显示为 `null` / 空位。
+- **随机对照经验 P 值**：计算方式为 `（达到或超过原始得分的次数 + 1）/（重复次数 + 1）`，用于检验固定氨基酸组成下随机排列能否产生同等得分。两条序列不能单独作为最近亲关系或底物特异性的充分证据。
 
-**怎样读位点？** `--sites` 使用 A 的原始编号，从 1 开始。`sites` 中的 `column` 是带空位的比对列，`B` 是对方的残基和原始编号，空位显示为 `null`。相邻标注过密时 PDF 保留蓝线，完整映射见 JSON。PDB 中的序号可能受标签、插入码或突变影响，应先对照结构实体的完整序列。
+---
 
-**怎样解释随机对照？** 固定 A，用 NumPy PCG64 打乱 B 后重新全局比对，默认 999 次、种子 103。经验 P 值为（达到或超过原始得分的次数 + 1）/（重复次数 + 1）。它检验在固定组成下随机排列能否产生类似得分。低复杂度、重复结构或局部结构域可能影响解释。两条序列无法独立确定系统发育分支，也不能据此直接认定酶的底物特异性。
+## 4. 命令行使用与测试
 
-## 4. 核验与排错
+如果你需要批量脚本调用或配合 Codex Skill 使用，原有命令行接口 [align.py](align.py) 保持 100% 兼容：
 
-- 原生文件读取只针对已验证的 SnapGene 6.0.2 单个全局比对布局。短于 40 aa 的输入、完全相同的序列或其他布局请使用 `--aligned`。程序会复核去空位序列及全局最优分数。同分最优解可能采用不同的空位位置。
-- MUSCLE 3.x 使用 `-in` 和 `-out` 参数。其他大版本可能不兼容。仅使用自己信任的本地程序。
-- 报告数值不一致时，先检查是否选择了局部比对、是否计入末端空位、输入顺序与版本是否一致。两种方法分别报告，避免混用分母。
-- 输出目录已存在时脚本会停止。处理未公开数据时请把结果存放在代码仓库之外。PDF、ALN、原生文件和 JSON 都可能含有研究信息。
+```bash
+python align.py demo-a.fasta demo-b.fasta --out demo-result --sites 8 16 28 --shuffle 99
+```
+
+运行全部单元测试（核心比对 + Web API 端到端测试）：
+
+```bash
+.venv/bin/python -m unittest discover -v
+```
 
 方法参考见 [MUSCLE 原始论文](https://doi.org/10.1093/nar/gkh340) 和 [Pearson 的序列同源性判读综述](https://pmc.ncbi.nlm.nih.gov/articles/PMC3820096/)。
