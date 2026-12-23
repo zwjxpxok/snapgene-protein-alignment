@@ -23,18 +23,22 @@ B62 = substitution_matrices.load("BLOSUM62")
 AA = "ACDEFGHIKLMNPQRSTVWY"
 
 
-def read_fasta(path):
-    rows = [s.strip() for s in path.read_text(encoding="utf-8-sig").splitlines() if s.strip()]
+def parse_fasta_text(text, source="<input>"):
+    rows = [s.strip() for s in text.lstrip("\ufeff").splitlines() if s.strip()]
     if not rows or not rows[0].startswith(">") or not rows[0][1:].strip():
-        raise ValueError(f"{path}: missing FASTA header")
+        raise ValueError(f"{source}: missing FASTA header")
     if any(s.startswith(">") for s in rows[1:]):
-        raise ValueError(f"{path}: expected one protein per file")
+        raise ValueError(f"{source}: expected one protein per file")
     seq = "".join("".join(rows[1:]).split()).upper()
     if not seq or set(seq) - set(AA):
-        raise ValueError(f"{path}: expected ungapped protein, 20 standard amino acids only")
+        raise ValueError(f"{source}: expected ungapped protein, 20 standard amino acids only")
     if set(seq) <= set("ACGT"):
-        raise ValueError(f"{path}: sequence looks like DNA")
+        raise ValueError(f"{source}: sequence looks like DNA")
     return rows[0][1:].split()[0], seq
+
+
+def read_fasta(path):
+    return parse_fasta_text(path.read_text(encoding="utf-8-sig"), source=path)
 
 
 def validate(pair, originals):
@@ -110,7 +114,7 @@ def analyze(pair, sites):
                     end_column=run.end(), sequence=a[run.start():run.end()]), sites=mapped)
 
 
-def permutation(aligner, originals, repeats, seed):
+def permutation(aligner, originals, repeats, seed, return_scores=False):
     a, b = originals
     score = aligner.score(a, b)
     rng = np.random.Generator(np.random.PCG64(seed))
@@ -118,15 +122,44 @@ def permutation(aligner, originals, repeats, seed):
     null = []
     for _ in range(repeats):
         shuffled = rng.permutation(letters)
-        null.append(aligner.score(a, "".join(shuffled)))
+        null.append(float(aligner.score(a, "".join(shuffled))))
     hits = sum(x >= score for x in null)
-    return dict(seed=seed, rng="NumPy PCG64", repeats=repeats, score=score, maximum=max(null), hits=hits,
-                empirical_p=(hits+1)/(repeats+1))
+    summary = dict(seed=seed, rng="NumPy PCG64", repeats=repeats, score=float(score),
+                   maximum=max(null), hits=hits, empirical_p=(hits+1)/(repeats+1))
+    return (summary, null) if return_scores else summary
+
+
+def detect_chinese_font():
+    candidates = [
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ]
+    for candidate in candidates:
+        p = Path(candidate)
+        if not p.is_file():
+            continue
+        try:
+            kwargs = {"subfontIndex": 0} if p.suffix.lower() == ".ttc" else {}
+            TTFont("_probe_zh", str(p), **kwargs)
+            return p
+        except Exception:
+            continue
+    return None
 
 
 def render(path, meta, pairs, font, note):
     if font:
-        pdfmetrics.registerFont(TTFont("ZH", str(font)))
+        font_path = Path(font)
+        kwargs = {"subfontIndex": 0} if font_path.suffix.lower() == ".ttc" else {}
+        pdfmetrics.registerFont(TTFont("ZH", str(font_path), **kwargs))
         zh = "ZH"
     else:
         pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
@@ -237,6 +270,68 @@ def render(path, meta, pairs, font, note):
     c.save()
 
 
+def run_alignment(input_a, input_b, out_dir, *, muscle_exe=None, praln=None, aligned=None,
+                  sites=(), shuffle=999, seed=103, font=None, note="", return_null_scores=False):
+    if min(seed, shuffle) < 0 or len(note) > 260 or len(note.splitlines()) > 3:
+        raise ValueError("Use a nonnegative shuffle count and at most 260 characters / 3 lines for the note")
+    out_dir = Path(out_dir)
+    if out_dir.exists():
+        raise ValueError("Choose a new output directory")
+    if praln and aligned:
+        raise ValueError("Cannot specify both praln and aligned")
+
+    def _load(item):
+        return read_fasta(Path(item)) if isinstance(item, (str, Path)) else item
+
+    names, seqs = zip(_load(input_a), _load(input_b))
+    nw = Align.PairwiseAligner(mode="global")
+    nw.substitution_matrix = B62
+    nw.open_gap_score, nw.extend_gap_score = -10, -1
+    pairs = {}
+    meta = dict(names=list(names), lengths=list(map(len, seqs)), biopython=Bio.__version__,
+                numpy=np.__version__, global_scoring=dict(matrix="BLOSUM62", open=10, extend=1))
+    if muscle_exe:
+        pairs["MUSCLE"], meta["muscle"] = muscle(muscle_exe, seqs)
+    if praln:
+        pairs["SnapGene NW"] = snapgene(Path(praln), seqs)
+    elif aligned:
+        rows = AlignIO.read(Path(aligned), "fasta")
+        pairs["Imported global"] = validate(tuple(str(r.seq).upper() for r in rows), seqs)
+    else:
+        aln = nw.align(*seqs)[0]
+        pairs["Biopython global"] = validate((aln[0], aln[1]), seqs)
+    global_pair = list(pairs.values())[-1]
+    score = sum(B62[x, y] for x, y in zip(*global_pair) if "-" not in (x, y))
+    score -= sum(9 + len(g) for row in global_pair for g in re.findall("-+", row))
+    if score != nw.score(*seqs):
+        raise ValueError("Imported score differs from the requested global optimum")
+    meta["global_score"] = float(score)
+    meta["stats"] = {name: analyze(pair, sites) for name, pair in pairs.items()}
+    null_scores = []
+    if shuffle:
+        perm = permutation(nw, seqs, shuffle, seed, return_scores=return_null_scores)
+        if return_null_scores:
+            meta["permutation"], null_scores = perm
+        else:
+            meta["permutation"] = perm
+    meta["interpretation"] = note
+    out_dir.mkdir(parents=True, exist_ok=False)
+    for name, pair in pairs.items():
+        rows = [SeqRecord(Seq(seq), id=k, description="") for k, seq in zip("AB", pair)]
+        target = out_dir / ("muscle.aln" if name == "MUSCLE" else "global.aln")
+        AlignIO.write(Align.MultipleSeqAlignment(rows), target, "clustal")
+        check = AlignIO.read(target, "clustal")
+        if tuple(str(r.seq) for r in check) != pair:
+            raise ValueError("Clustal round-trip failed")
+    if praln:
+        shutil.copyfile(praln, out_dir / "global.praln")
+    (out_dir / "results.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    render(out_dir / "report.pdf", meta, pairs, font, note)
+    if return_null_scores:
+        return meta, pairs, null_scores
+    return meta, pairs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("inputs", type=Path, nargs=2)
@@ -251,50 +346,16 @@ def main():
     ap.add_argument("--font", type=Path)
     ap.add_argument("--note", default="", help="Short reviewed interpretation for PDF")
     a = ap.parse_args()
-    if min(a.seed,a.shuffle) < 0 or len(a.note)>260 or len(a.note.splitlines())>3:
+    if min(a.seed, a.shuffle) < 0 or len(a.note) > 260 or len(a.note.splitlines()) > 3:
         ap.error("Use a nonnegative shuffle count and at most 260 characters / 3 lines for the note")
     if a.out.exists():
         ap.error("Choose a new output directory")
-    names, seqs = zip(*(read_fasta(f) for f in a.inputs))
-    nw = Align.PairwiseAligner(mode="global")
-    nw.substitution_matrix = B62
-    nw.open_gap_score, nw.extend_gap_score = -10, -1
-    pairs = {}
-    meta = dict(names=names, lengths=list(map(len,seqs)), biopython=Bio.__version__, numpy=np.__version__,
-                global_scoring=dict(matrix="BLOSUM62", open=10, extend=1))
-    if a.muscle:
-        pairs["MUSCLE"], meta["muscle"] = muscle(a.muscle,seqs)
-    if a.praln:
-        pairs["SnapGene NW"] = snapgene(a.praln,seqs)
-    elif a.aligned:
-        rows = AlignIO.read(a.aligned,"fasta")
-        pairs["Imported global"] = validate(tuple(str(r.seq).upper() for r in rows),seqs)
-    else:
-        aln = nw.align(*seqs)[0]
-        pairs["Biopython global"] = validate((aln[0],aln[1]),seqs)
-    global_pair = list(pairs.values())[-1]
-    score = sum(B62[x,y] for x,y in zip(*global_pair) if "-" not in (x,y))
-    score -= sum(9+len(g) for row in global_pair for g in re.findall("-+",row))
-    if score != nw.score(*seqs):
-        raise ValueError("Imported score differs from the requested global optimum")
-    meta["global_score"] = float(score)
-    meta["stats"] = {name:analyze(pair,a.sites) for name,pair in pairs.items()}
-    if a.shuffle:
-        meta["permutation"] = permutation(nw,seqs,a.shuffle,a.seed)
-    meta["interpretation"] = a.note
-    a.out.mkdir(parents=True, exist_ok=False)
-    for name, pair in pairs.items():
-        rows = [SeqRecord(Seq(seq),id=k,description="") for k,seq in zip("AB",pair)]
-        target = a.out/("muscle.aln" if name=="MUSCLE" else "global.aln")
-        AlignIO.write(Align.MultipleSeqAlignment(rows),target,"clustal")
-        check = AlignIO.read(target,"clustal")
-        if tuple(str(r.seq) for r in check) != pair:
-            raise ValueError("Clustal round-trip failed")
-    if a.praln:
-        shutil.copyfile(a.praln,a.out/"global.praln")
-    (a.out/"results.json").write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8")
-    render(a.out/"report.pdf",meta,pairs,a.font,a.note)
-    print(json.dumps(meta["stats"],ensure_ascii=False,indent=2))
+    meta, _ = run_alignment(
+        a.inputs[0], a.inputs[1], a.out,
+        muscle_exe=a.muscle, praln=a.praln, aligned=a.aligned,
+        sites=a.sites, shuffle=a.shuffle, seed=a.seed, font=a.font, note=a.note,
+    )
+    print(json.dumps(meta["stats"], ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

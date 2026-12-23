@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Protein Alignment Studio · 蛋白质双序列比对</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-accent" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="9" fill="url(#brandGrad)" />
+            <path d="M9 10.5C12.5 10.5 13.5 21.5 17 21.5C20.5 21.5 21.5 10.5 25 10.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M9 21.5C12.5 21.5 13.5 10.5 17 10.5C20.5 10.5 21.5 21.5 25 21.5" stroke="#BFEAE5" stroke-width="2.2" stroke-linecap="round"/>
+            <line x1="12" y1="13" x2="12" y2="19" stroke="#FFE478" stroke-width="1.6" stroke-linecap="round"/>
+            <line x1="20" y1="13" x2="20" y2="19" stroke="#FFE478" stroke-width="1.6" stroke-linecap="round"/>
+            <defs>
+              <linearGradient id="brandGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#1557AC"/>
+                <stop offset="1" stop-color="#08766F"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Protein Alignment Studio</h1>
+          <p class="brand-sub">Needleman-Wunsch 全局比对 · BLOSUM62 · 本地隐私计算</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="envBadge" class="pill pill-muted">正在检测环境…</span>
+        <button type="button" id="loadDemoBtn" class="btn btn-secondary">
+          <svg class="icon" viewBox="0 0 20 20" fill="none"><path d="M10 3v14M3 10h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          载入示例序列
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Input Workspace -->
+    <section class="card workspace-card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">输入两条蛋白质序列</h2>
+          <p class="card-desc">支持拖拽上传 <code>.fasta</code> / <code>.fa</code> / <code>.txt</code> 或直接粘贴（20 种标准氨基酸，无空位）</p>
+        </div>
+        <button type="button" id="swapBtn" class="btn btn-ghost btn-sm" title="交换 A 与 B">
+          <svg class="icon" viewBox="0 0 20 20" fill="none"><path d="M4 7h12m0 0-3-3m3 3-3 3M16 13H4m0 0 3-3m-3 3 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          交换 A / B
+        </button>
+      </div>
+
+      <form id="alignForm" novalidate>
+        <div class="seq-grid">
+          <!-- Sequence A -->
+          <div class="seq-panel" id="dropZoneA">
+            <div class="seq-panel-head">
+              <div class="seq-label">
+                <span class="seq-tag tag-a">A</span>
+                <span>参考序列（Reference）</span>
+              </div>
+              <div class="seq-meta-actions">
+                <span id="statusA" class="seq-status">未输入</span>
+                <label class="file-btn">
+                  选择文件
+                  <input type="file" id="fileA" accept=".fasta,.fa,.faa,.txt" hidden />
+                </label>
+                <button type="button" class="icon-btn" id="clearA" title="清空">×</button>
+              </div>
+            </div>
+            <textarea
+              id="textA"
+              class="seq-textarea"
+              rows="5"
+              spellcheck="false"
+              placeholder=">Reference_Protein&#10;MPELRDYWQKATVFNCSIGHDQFVYREPLKMTAGDWSNQICVHFKSLERD"
+            ></textarea>
+          </div>
+
+          <!-- Sequence B -->
+          <div class="seq-panel" id="dropZoneB">
+            <div class="seq-panel-head">
+              <div class="seq-label">
+                <span class="seq-tag tag-b">B</span>
+                <span>待比较序列（Target）</span>
+              </div>
+              <div class="seq-meta-actions">
+                <span id="statusB" class="seq-status">未输入</span>
+                <label class="file-btn">
+                  选择文件
+                  <input type="file" id="fileB" accept=".fasta,.fa,.faa,.txt" hidden />
+                </label>
+                <button type="button" class="icon-btn" id="clearB" title="清空">×</button>
+              </div>
+            </div>
+            <textarea
+              id="textB"
+              class="seq-textarea"
+              rows="5"
+              spellcheck="false"
+              placeholder=">Target_Protein&#10;MPEIKDYWQNATVFNSIGHDQFLYREPLRMTAGDWSNQICVHFKSLEKD"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Core Parameters -->
+        <div class="params-grid">
+          <div class="field">
+            <label for="sitesInput" class="field-label">标记参考位点 <span class="hint">（参考 A 从 1 编号，可选）</span></label>
+            <input type="text" id="sitesInput" class="input" placeholder="例如：8, 16, 28" />
+          </div>
+
+          <div class="field">
+            <label for="shuffleInput" class="field-label">随机打乱对照次数 <span class="hint">（PCG64 置换检验）</span></label>
+            <div class="shuffle-control">
+              <input type="number" id="shuffleInput" class="input input-num" value="999" min="0" max="10000" />
+              <div class="chip-group" role="group" aria-label="快捷次数">
+                <button type="button" class="chip" data-shuffle="0">关闭</button>
+                <button type="button" class="chip" data-shuffle="99">99</button>
+                <button type="button" class="chip" data-shuffle="199">199</button>
+                <button type="button" class="chip active" data-shuffle="999">999</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field field-seed">
+            <label for="seedInput" class="field-label">随机种子</label>
+            <input type="number" id="seedInput" class="input input-num" value="103" min="0" />
+          </div>
+        </div>
+
+        <!-- Advanced Options -->
+        <details class="advanced-drawer" id="advancedDrawer">
+          <summary class="advanced-summary">
+            <span>高级选项：PDF 报告解读 / SnapGene <code>.praln</code> / 已比对 FASTA / MUSCLE / 中文字体</span>
+            <svg class="chevron" viewBox="0 0 20 20" fill="none"><path d="M6 8l4 4 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </summary>
+
+          <div class="advanced-body">
+            <div class="field field-full">
+              <div class="label-row">
+                <label for="noteInput" class="field-label">PDF 报告结果解读 <span class="hint">（可选，最多 260 字 / 3 行）</span></label>
+                <span id="noteCounter" class="hint">0 / 260 字 · 0 / 3 行</span>
+              </div>
+              <textarea id="noteInput" class="input textarea-sm" rows="3" placeholder="输入经核对的亲缘性分析、保守位点或证据局限说明，将写入 report.pdf 首页…"></textarea>
+            </div>
+
+            <div class="adv-grid">
+              <div class="field">
+                <label for="pralnFile" class="field-label">SnapGene 原生比对（<code>.praln</code>）</label>
+                <input type="file" id="pralnFile" class="input input-file" accept=".praln" />
+              </div>
+
+              <div class="field">
+                <label for="alignedFile" class="field-label">已比对双序列 FASTA（替代 <code>.praln</code>）</label>
+                <input type="file" id="alignedFile" class="input input-file" accept=".fasta,.fa,.aln,.txt" />
+              </div>
+
+              <div class="field">
+                <label for="muscleExe" class="field-label">本地 MUSCLE 3.x 可执行文件路径</label>
+                <input type="text" id="muscleExe" class="input" placeholder="例如：/path/to/muscle 或 D:\SnapGene\Tools\muscle\muscle.exe" />
+              </div>
+
+              <div class="field">
+                <label for="fontPath" class="field-label">PDF 中文字体路径 <span class="hint">（留空则自动探测）</span></label>
+                <input type="text" id="fontPath" class="input" placeholder="留空自动使用系统中文字体" />
+                <label class="checkbox-row">
+                  <input type="checkbox" id="autoFont" checked />
+                  <span>自动检测本机中文字体（<span id="detectedFontHint">检测中…</span>）</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Error Banner -->
+        <div id="errorBanner" class="alert alert-error hidden" role="alert"></div>
+
+        <!-- Submit Row -->
+        <div class="submit-row">
+          <div class="scoring-note">
+            全局打分参数：<strong>BLOSUM62</strong> · 空位开启 <strong>-10</strong> · 空位延伸 <strong>-1</strong>
+          </div>
+          <button type="submit" id="runBtn" class="btn btn-primary btn-lg">
+            <span class="btn-spinner hidden" id="runSpinner"></span>
+            <span id="runBtnText">开始全局比对</span>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Results Area -->
+    <section id="resultsSection" class="results-section hidden">
+      <!-- Results Action Bar -->
+      <div class="results-toolbar card">
+        <div class="toolbar-left">
+          <div id="methodTabs" class="method-tabs" role="tablist"></div>
+          <span id="runMetaBadge" class="pill pill-teal"></span>
+        </div>
+        <div class="toolbar-right" id="downloadActions"></div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <!-- Sequence Alignment Viewer -->
+      <section class="card viewer-card">
+        <div class="viewer-header">
+          <div>
+            <h3 class="card-title">交互式序列比对视图</h3>
+            <p class="card-desc" id="viewerSub">点击或悬停任意列查看残基编号与 BLOSUM62 得分</p>
+          </div>
+          <div class="viewer-controls">
+            <div class="search-box">
+              <input type="text" id="motifSearch" class="input input-sm" placeholder="搜索基序或列号 (如 WQK 或 28)" />
+              <button type="button" id="motifSearchBtn" class="btn btn-secondary btn-sm">定位</button>
+            </div>
+            <div class="chip-group" id="widthGroup" title="每行显示列数">
+              <button type="button" class="chip" data-cols="40">40 列</button>
+              <button type="button" class="chip active" data-cols="60">60 列</button>
+              <button type="button" class="chip" data-cols="80">80 列</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend-inspector-bar">
+          <div class="legend">
+            <span class="legend-item"><i class="swatch swatch-identical"></i>完全相同</span>
+            <span class="legend-item"><i class="swatch swatch-similar"></i>相似替换 (BLOSUM62 &gt; 0)</span>
+            <span class="legend-item"><i class="swatch swatch-mismatch"></i>非保守错配</span>
+            <span class="legend-item"><i class="swatch swatch-gap"></i>空位 (-)</span>
+            <span class="legend-item"><i class="swatch swatch-site"></i>所选参考位点</span>
+          </div>
+          <div class="inspector" id="colInspector">悬停或点击序列残基查看详情</div>
+        </div>
+
+        <div class="alignment-canvas" id="alignmentCanvas"></div>
+      </section>
+
+      <!-- Analytics Row: Site Mapping + Permutation Distribution -->
+      <div class="analytics-grid">
+        <section class="card">
+          <div class="card-header compact">
+            <div>
+              <h3 class="card-title">参考位点映射</h3>
+              <p class="card-desc">点击行可在上方比对视图中快速定位并高亮</p>
+            </div>
+          </div>
+          <div id="sitesTableWrap" class="table-wrap"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-header compact">
+            <div>
+              <h3 class="card-title">随机打乱对照分布</h3>
+              <p class="card-desc" id="permDesc">固定 A，打乱 B 序列组成后的全局比对得分分布</p>
+            </div>
+          </div>
+          <div id="permChartWrap" class="perm-chart-wrap"></div>
+        </section>
+      </div>
+
+      <!-- Multi-Method Comparison (hidden if only 1 method) -->
+      <section class="card hidden" id="comparisonCard">
+        <div class="card-header compact">
+          <div>
+            <h3 class="card-title">多方法交叉核验对比</h3>
+            <p class="card-desc">不同比对算法按各自总列数为分母分别统计</p>
+          </div>
+        </div>
+        <div id="comparisonTableWrap" class="table-wrap"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Protein Alignment Studio · 所有计算均在本地完成，序列不会上传至外部服务器</span>
+      <span id="fontFooterHint"></span>
+    </div>
+  </footer>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
